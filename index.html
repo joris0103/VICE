@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GEODES Timelapse | Évolution des Zones Satellites</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        :root {
+            --primary: #2c3e50;
+            --secondary: #3498db;
+            --accent: #e74c3c;
+            --light: #ecf0f1;
+            --dark: #2c3e50;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        body { background-color: var(--light); color: var(--dark); line-height: 1.6; }
+        header { background: linear-gradient(135deg, var(--primary), var(--secondary)); color: white; padding: 2rem; text-align: center; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1); }
+        header h1 { font-size: 2.5rem; margin-bottom: 0.5rem; }
+        header p { font-size: 1.1rem; opacity: 0.9; }
+        .container { max-width: 1200px; margin: 2rem auto; padding: 0 1rem; }
+        .search-section { background: white; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1); margin-bottom: 2rem; }
+        .search-section h2 { margin-bottom: 1rem; color: var(--primary); }
+        .search-controls { display: flex; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
+        input, select, button { padding: 0.75rem; border: 1px solid #ddd; border-radius: 4px; font-size: 1rem; }
+        input, select { flex: 1; min-width: 200px; }
+        button { background: var(--secondary); color: white; border: none; cursor: pointer; transition: background 0.3s; }
+        button:hover { background: #2980b9; }
+        #map { height: 500px; border-radius: 8px; margin-bottom: 1.5rem; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1); }
+        .timelapse-section { background: white; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1); }
+        .timelapse-section h2 { margin-bottom: 1rem; color: var(--primary); }
+        .timelapse-container { position: relative; margin-bottom: 1rem; }
+        .timelapse-slider { width: 100%; height: 400px; background: #f0f0f0; border-radius: 8px; overflow: hidden; position: relative; }
+        .timelapse-slider img { width: 100%; height: 100%; object-fit: cover; position: absolute; top: 0; left: 0; opacity: 0; transition: opacity 0.5s; }
+        .timelapse-slider img.active { opacity: 1; }
+        .slider-controls { display: flex; justify-content: center; gap: 1rem; margin-top: 1rem; }
+        .slider-controls button { padding: 0.5rem 1rem; }
+        .timelapse-info { display: flex; justify-content: space-between; margin-top: 1rem; flex-wrap: wrap; gap: 1rem; }
+        .info-card { background: var(--light); padding: 1rem; border-radius: 8px; flex: 1; min-width: 200px; }
+        .info-card h3 { color: var(--secondary); margin-bottom: 0.5rem; }
+        footer { text-align: center; padding: 1.5rem; background: var(--primary); color: white; margin-top: 2rem; }
+        .loading { text-align: center; padding: 2rem; font-style: italic; color: #7f8c8d; }
+        @media (max-width: 768px) { .search-controls { flex-direction: column; } #map { height: 350px; } .timelapse-slider { height: 300px; } }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>🛰️ GEODES Timelapse</h1>
+        <p>Observez l'évolution des zones géographiques grâce aux images satellites du CNES</p>
+    </header>
+    <div class="container">
+        <section class="search-section">
+            <h2>🔍 Sélectionnez une zone</h2>
+            <div class="search-controls">
+                <input type="text" id="location-input" placeholder="Rechercher un lieu (ex: Glacier d'Argentière, Amazonie)...">
+                <select id="theme-select">
+                    <option value="">-- Thème --</option>
+                    <option value="glaciers">Glaciers</option>
+                    <option value="deforestation">Déforestation</option>
+                    <option value="urbanisation">Urbanisation</option>
+                    <option value="agriculture">Agriculture</option>
+                    <option value="littoral">Littoral</option>
+                </select>
+                <select id="year-select">
+                    <option value="">-- Année de début --</option>
+                    <option value="2000">2000</option>
+                    <option value="2005">2005</option>
+                    <option value="2010">2010</option>
+                    <option value="2015">2015</option>
+                    <option value="2020">2020</option>
+                </select>
+                <button id="search-btn">Rechercher</button>
+            </div>
+            <div id="map"></div>
+        </section>
+        <section class="timelapse-section">
+            <h2>⏳ Timelapse : <span id="timelapse-title">Sélectionnez une zone</span></h2>
+            <div class="timelapse-container">
+                <div class="timelapse-slider" id="timelapse-slider">
+                    <div class="loading">Sélectionnez une zone pour afficher un timelapse.</div>
+                </div>
+                <div class="slider-controls">
+                    <button id="prev-btn">← Précédent</button>
+                    <span id="slider-counter">0/0</span>
+                    <button id="next-btn">Suivant →</button>
+                    <button id="play-btn">▶ Lecture</button>
+                </div>
+            </div>
+            <div class="timelapse-info">
+                <div class="info-card">
+                    <h3>📍 Localisation</h3>
+                    <p id="location-info">Non spécifiée</p>
+                </div>
+                <div class="info-card">
+                    <h3>📅 Période</h3>
+                    <p id="period-info">Non spécifiée</p>
+                </div>
+                <div class="info-card">
+                    <h3>📊 Évolution</h3>
+                    <p id="evolution-info">Données non disponibles</p>
+                </div>
+                <div class="info-card">
+                    <h3>🔗 Source</h3>
+                    <p>Données : <a href="https://geodes.cnes.fr/" target="_blank" style="color: var(--secondary);">GEODES CNES</a></p>
+                </div>
+            </div>
+        </section>
+    </div>
+    <footer>
+        <p>Projet démonstratif - Données simulées inspirées de <a href="https://geodes.cnes.fr/" target="_blank" style="color: white;">GEODES CNES</a></p>
+    </footer>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        const mockData = {
+            glaciers: {
+                name: "Glacier d'Argentière (Alpes)",
+                description: "Recul du glacier entre 2000 et 2023.",
+                coordinates: [45.95, 6.95],
+                zoom: 13,
+                years: [2000, 2005, 2010, 2015, 2020, 2023],
+                images: [
+                    "https://via.placeholder.com/800x600/2c3e50/ffffff?text=Glacier+2000",
+                    "https://via.placeholder.com/800x600/3498db/ffffff?text=Glacier+2005",
+                    "https://via.placeholder.com/800x600/2980b9/ffffff?text=Glacier+2010",
+                    "https://via.placeholder.com/800x600/1abc9c/ffffff?text=Glacier+2015",
+                    "https://via.placeholder.com/800x600/e74c3c/ffffff?text=Glacier+2020",
+                    "https://via.placeholder.com/800x600/9b59b6/ffffff?text=Glacier+2023"
+                ],
+                evolution: "-12% de surface entre 2000 et 2023"
+            },
+            deforestation: {
+                name: "Amazonie Brésilienne",
+                description: "Déforestation en Amazonie (État du Pará).",
+                coordinates: [-3.4653, -62.2159],
+                zoom: 7,
+                years: [2000, 2005, 2010, 2015, 2020, 2023],
+                images: [
+                    "https://via.placeholder.com/800x600/27ae60/ffffff?text=Amazonie+2000",
+                    "https://via.placeholder.com/800x600/2ecc71/ffffff?text=Amazonie+2005",
+                    "https://via.placeholder.com/800x600/1e8449/ffffff?text=Amazonie+2010",
+                    "https://via.placeholder.com/800x600/196f3d/ffffff?text=Amazonie+2015",
+                    "https://via.placeholder.com/800x600/145a32/ffffff?text=Amazonie+2020",
+                    "https://via.placeholder.com/800x600/0e6251/ffffff?text=Amazonie+2023"
+                ],
+                evolution: "-22% de couverture forestière"
+            },
+            urbanisation: {
+                name: "Dubai (Émirats Arabes Unis)",
+                description: "Expansion urbaine de Dubai.",
+                coordinates: [25.2048, 55.2708],
+                zoom: 10,
+                years: [2000, 2005, 2010, 2015, 2020, 2023],
+                images: [
+                    "https://via.placeholder.com/800x600/f39c12/ffffff?text=Dubai+2000",
+                    "https://via.placeholder.com/800x600/e67e22/ffffff?text=Dubai+2005",
+                    "https://via.placeholder.com/800x600/d35400/ffffff?text=Dubai+2010",
+                    "https://via.placeholder.com/800x600/c0392b/ffffff?text=Dubai+2015",
+                    "https://via.placeholder.com/800x600/a93226/ffffff?text=Dubai+2020",
+                    "https://via.placeholder.com/800x600/8e2a26/ffffff?text=Dubai+2023"
+                ],
+                evolution: "+340% de surface urbanisée"
+            },
+            agriculture: {
+                name: "Bassin du Mississippi (USA)",
+                description: "Évolution des terres agricoles.",
+                coordinates: [37.0902, -95.7129],
+                zoom: 5,
+                years: [2000, 2005, 2010, 2015, 2020],
+                images: [
+                    "https://via.placeholder.com/800x600/f1c40f/ffffff?text=Agriculture+2000",
+                    "https://via.placeholder.com/800x600/f39c12/ffffff?text=Agriculture+2005",
+                    "https://via.placeholder.com/800x600/e67e22/ffffff?text=Agriculture+2010",
+                    "https://via.placeholder.com/800x600/d35400/ffffff?text=Agriculture+2015",
+                    "https://via.placeholder.com/800x600/c0392b/ffffff?text=Agriculture+2020"
+                ],
+                evolution: "+15% de terres cultivées"
+            },
+            littoral: {
+                name: "Delta du Nil (Égypte)",
+                description: "Érosion côtière et développement.",
+                coordinates: [31.0466, 30.9601],
+                zoom: 9,
+                years: [2000, 2005, 2010, 2015, 2020],
+                images: [
+                    "https://via.placeholder.com/800x600/16a085/ffffff?text=Delta+2000",
+                    "https://via.placeholder.com/800x600/1abc9c/ffffff?text=Delta+2005",
+                    "https://via.placeholder.com/800x600/2ecc71/ffffff?text=Delta+2010",
+                    "https://via.placeholder.com/800x600/27ae60/ffffff?text=Delta+2015",
+                    "https://via.placeholder.com/800x600/1e8449/ffffff?text=Delta+2020"
+                ],
+                evolution: "-8% de ligne côtière"
+            }
+        };
+        let map;
+        let currentTimelapse = null;
+        let currentIndex = 0;
+        let playInterval = null;
+        let markers = [];
+        
+        function initMap() {
+            map = L.map('map').setView([46.603354, 1.888334], 5);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+            }).addTo(map);
+            L.marker([46.603354, 1.888334]).addTo(map).bindPopup('Sélectionnez une zone pour commencer.');
+        }
+        
+        function loadTimelapse(theme) {
+            if (!mockData[theme]) return;
+            currentTimelapse = mockData[theme];
+            currentIndex = 0;
+            updateTimelapseDisplay();
+            map.setView(currentTimelapse.coordinates, currentTimelapse.zoom);
+            clearMarkers();
+            L.marker(currentTimelapse.coordinates).addTo(map)
+                .bindPopup(`<b>${currentTimelapse.name}</b><br>${currentTimelapse.description}`)
+                .openPopup();
+        }
+        
+        function updateTimelapseDisplay() {
+            if (!currentTimelapse) return;
+            document.getElementById('timelapse-title').textContent = currentTimelapse.name;
+            document.getElementById('location-info').textContent = currentTimelapse.name;
+            document.getElementById('period-info').textContent = `${currentTimelapse.years[0]} - ${currentTimelapse.years[currentTimelapse.years.length - 1]}`;
+            document.getElementById('evolution-info').textContent = currentTimelapse.evolution;
+            const slider = document.getElementById('timelapse-slider');
+            slider.innerHTML = '';
+            currentTimelapse.images.forEach((imgSrc, index) => {
+                const img = document.createElement('img');
+                img.src = imgSrc;
+                img.alt = `${currentTimelapse.name} en ${currentTimelapse.years[index]}`;
+                if (index === 0) img.classList.add('active');
+                slider.appendChild(img);
+            });
+            document.getElementById('slider-counter').textContent = `1/${currentTimelapse.images.length}`;
+        }
+        
+        function showImage(index) {
+            if (!currentTimelapse || index < 0 || index >= currentTimelapse.images.length) return;
+            const images = document.querySelectorAll('#timelapse-slider img');
+            images.forEach((img, i) => { img.classList.toggle('active', i === index); });
+            currentIndex = index;
+            document.getElementById('slider-counter').textContent = `${index + 1}/${currentTimelapse.images.length}`;
+        }
+        
+        function nextImage() {
+            if (!currentTimelapse) return;
+            const nextIndex = (currentIndex + 1) % currentTimelapse.images.length;
+            showImage(nextIndex);
+        }
+        
+        function prevImage() {
+            if (!currentTimelapse) return;
+            const prevIndex = (currentIndex - 1 + currentTimelapse.images.length) % currentTimelapse.images.length;
+            showImage(prevIndex);
+        }
+        
+        function playTimelapse() {
+            if (playInterval) {
+                clearInterval(playInterval);
+                playInterval = null;
+                document.getElementById('play-btn').textContent = '▶ Lecture';
+                return;
+            }
+            playInterval = setInterval(nextImage, 1000);
+            document.getElementById('play-btn').textContent = '⏸ Pause';
+        }
+        
+        function clearMarkers() {
+            markers.forEach(marker => map.removeLayer(marker));
+            markers = [];
+        }
+        
+        document.getElementById('search-btn').addEventListener('click', () => {
+            const theme = document.getElementById('theme-select').value;
+            if (theme) { loadTimelapse(theme); }
+        });
+        
+        document.getElementById('next-btn').addEventListener('click', nextImage);
+        document.getElementById('prev-btn').addEventListener('click', prevImage);
+        document.getElementById('play-btn').addEventListener('click', playTimelapse);
+        
+        window.onload = () => { initMap(); };
+    </script>
+</body>
+</html>
