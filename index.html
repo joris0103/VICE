@@ -1,0 +1,637 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GEODES Timelapse | Évolution des Zones Satellites</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        :root {
+            --primary: #2c3e50;
+            --secondary: #3498db;
+            --accent: #e74c3c;
+            --light: #ecf0f1;
+            --dark: #2c3e50;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        body { background-color: var(--light); color: var(--dark); line-height: 1.6; }
+        header { background: linear-gradient(135deg, var(--primary), var(--secondary)); color: white; padding: 2rem; text-align: center; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1); }
+        header h1 { font-size: 2.5rem; margin-bottom: 0.5rem; }
+        header p { font-size: 1.1rem; opacity: 0.9; }
+        .container { max-width: 1200px; margin: 2rem auto; padding: 0 1rem; }
+        .api-section { background: white; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1); margin-bottom: 2rem; }
+        .api-section h2 { margin-bottom: 1rem; color: var(--primary); }
+        .api-controls { display: flex; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; align-items: center; }
+        .api-status { display: flex; align-items: center; gap: 0.5rem; margin-left: auto; }
+        .status-indicator { width: 12px; height: 12px; border-radius: 50%; background: #7f8c8d; }
+        .status-indicator.connected { background: #27ae60; }
+        .status-indicator.error { background: #e74c3c; }
+        input, select, button { padding: 0.75rem; border: 1px solid #ddd; border-radius: 4px; font-size: 1rem; }
+        input[type="password"], input[type="text"] { flex: 1; min-width: 300px; }
+        button { background: var(--secondary); color: white; border: none; cursor: pointer; transition: background 0.3s; }
+        button:hover { background: #2980b9; }
+        button:disabled { background: #95a5a6; cursor: not-allowed; }
+        #map { height: 500px; border-radius: 8px; margin-bottom: 1.5rem; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1); }
+        .timelapse-section { background: white; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1); }
+        .timelapse-section h2 { margin-bottom: 1rem; color: var(--primary); }
+        .timelapse-container { position: relative; margin-bottom: 1rem; }
+        .timelapse-slider { width: 100%; height: 400px; background: #f0f0f0; border-radius: 8px; overflow: hidden; position: relative; }
+        .timelapse-slider img { width: 100%; height: 100%; object-fit: cover; position: absolute; top: 0; left: 0; opacity: 0; transition: opacity 0.5s; }
+        .timelapse-slider img.active { opacity: 1; }
+        .slider-controls { display: flex; justify-content: center; gap: 1rem; margin-top: 1rem; }
+        .slider-controls button { padding: 0.5rem 1rem; }
+        .timelapse-info { display: flex; justify-content: space-between; margin-top: 1rem; flex-wrap: wrap; gap: 1rem; }
+        .info-card { background: var(--light); padding: 1rem; border-radius: 8px; flex: 1; min-width: 200px; }
+        .info-card h3 { color: var(--secondary); margin-bottom: 0.5rem; }
+        footer { text-align: center; padding: 1.5rem; background: var(--primary); color: white; margin-top: 2rem; }
+        .loading { text-align: center; padding: 2rem; font-style: italic; color: #7f8c8d; }
+        .error { color: #e74c3c; font-weight: bold; }
+        .search-hint { font-size: 0.85rem; color: #7f8c8d; margin-top: 0.5rem; }
+        .rectangle-draw-tool { background: rgba(255, 255, 255, 0.8); padding: 0.5rem; border-radius: 4px; margin-bottom: 1rem; }
+        .address-search { display: flex; gap: 1rem; margin-bottom: 1rem; align-items: center; flex-wrap: wrap; }
+        .address-input-group { flex: 1; min-width: 300px; display: flex; gap: 0.5rem; }
+        .address-input-group input { flex: 1; }
+        @media (max-width: 768px) { 
+            .api-controls, .search-controls, .address-search { flex-direction: column; align-items: stretch; } 
+            #map { height: 350px; } 
+            .timelapse-slider { height: 300px; }
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>🛰️ GEODES Timelapse</h1>
+        <p>Observez l'évolution des zones géographiques grâce aux images satellites du CNES</p>
+    </header>
+    <div class="container">
+        <section class="api-section">
+            <h2>🔑 Configuration API GEODES</h2>
+            <div class="api-controls">
+                <input type="password" id="api-key-input" placeholder="Entrez votre clé API GEODES...">
+                <button id="test-api-btn">Tester la connexion</button>
+                <div class="api-status">
+                    <span class="status-indicator" id="api-status-indicator"></span>
+                    <span id="api-status-text">Non connecté</span>
+                </div>
+            </div>
+            <p class="search-hint">
+                💡 <strong>Astuce</strong> : Générez votre clé API sur <a href="https://geodes-portal.cnes.fr/" target="_blank" style="color: var(--secondary);">le portail GEODES</a> (My Information → Generate API Key).
+            </p>
+        </section>
+        
+        <section class="search-section">
+            <h2>🔍 Sélectionnez une zone</h2>
+            <div class="address-search">
+                <div class="address-input-group">
+                    <input type="text" id="address-input" placeholder="Entrez une adresse (ex: 1 Rue de Paris, 75001 Paris, France)...">
+                    <button id="geocode-btn">🔍 Rechercher</button>
+                </div>
+                <div class="api-status">
+                    <span class="status-indicator" id="geocode-status-indicator"></span>
+                    <span id="geocode-status-text"></span>
+                </div>
+            </div>
+            <div class="rectangle-draw-tool">
+                <strong>📍 Zone de recherche</strong> : Un rectangle de 1km x 1km sera automatiquement créé autour de l'adresse.
+                <span id="bbox-display" style="margin-left: 1rem; font-size: 0.9rem; color: #7f8c8d;">Aucune zone sélectionnée</span>
+            </div>
+            <div class="search-controls">
+                <select id="collection-select">
+                    <option value="">-- Collection --</option>
+                    <option value="PEPS_S2_L2A">Sentinel-2 L2A (Optique)</option>
+                    <option value="PEPS_S1_L1">Sentinel-1 L1 (SAR)</option>
+                </select>
+                <select id="year-select">
+                    <option value="">-- Année --</option>
+                    <option value="2023">2023</option>
+                    <option value="2022">2022</option>
+                    <option value="2021">2021</option>
+                    <option value="2020">2020</option>
+                    <option value="2019">2019</option>
+                    <option value="2018">2018</option>
+                </select>
+                <select id="month-select">
+                    <option value="">-- Mois --</option>
+                    <option value="01">Janvier</option>
+                    <option value="02">Février</option>
+                    <option value="03">Mars</option>
+                    <option value="04">Avril</option>
+                    <option value="05">Mai</option>
+                    <option value="06">Juin</option>
+                    <option value="07">Juillet</option>
+                    <option value="08">Août</option>
+                    <option value="09">Septembre</option>
+                    <option value="10">Octobre</option>
+                    <option value="11">Novembre</option>
+                    <option value="12">Décembre</option>
+                </select>
+                <select id="cloud-cover-select">
+                    <option value="">-- Couverture nuageuse --</option>
+                    <option value="10">≤ 10%</option>
+                    <option value="20">≤ 20%</option>
+                    <option value="30">≤ 30%</option>
+                    <option value="50">≤ 50%</option>
+                </select>
+                <button id="search-btn" disabled>Rechercher</button>
+            </div>
+            <div id="search-status" class="search-hint"></div>
+            <div id="map"></div>
+        </section>
+        
+        <section class="timelapse-section">
+            <h2>⏳ Timelapse : <span id="timelapse-title">Sélectionnez une zone</span></h2>
+            <div class="timelapse-container">
+                <div class="timelapse-slider" id="timelapse-slider">
+                    <div class="loading">Sélectionnez une zone et lancez une recherche pour afficher un timelapse.</div>
+                </div>
+                <div class="slider-controls">
+                    <button id="prev-btn" disabled>← Précédent</button>
+                    <span id="slider-counter">0/0</span>
+                    <button id="next-btn" disabled>Suivant →</button>
+                    <button id="play-btn" disabled>▶ Lecture</button>
+                </div>
+            </div>
+            <div class="timelapse-info">
+                <div class="info-card">
+                    <h3>📍 Localisation</h3>
+                    <p id="location-info">Non spécifiée</p>
+                </div>
+                <div class="info-card">
+                    <h3>📅 Période</h3>
+                    <p id="period-info">Non spécifiée</p>
+                </div>
+                <div class="info-card">
+                    <h3>📊 Produits trouvés</h3>
+                    <p id="products-info">0 produits</p>
+                </div>
+                <div class="info-card">
+                    <h3>🔗 Source</h3>
+                    <p>Données : <a href="https://geodes.cnes.fr/" target="_blank" style="color: var(--secondary);">GEODES CNES</a></p>
+                </div>
+            </div>
+        </section>
+    </div>
+    <footer>
+        <p>Projet démonstratif - Données réelles via <a href="https://geodes.cnes.fr/" target="_blank" style="color: white;">GEODES CNES</a></p>
+    </footer>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        // Configuration
+        const GEODES_API_URL = "https://geodes-portal.cnes.fr/api/stac";
+        const NOMINATIM_API_URL = "https://nominatim.openstreetmap.org/search";
+        let apiKey = "";
+        
+        // State
+        let map;
+        let currentTimelapse = null;
+        let currentIndex = 0;
+        let playInterval = null;
+        let markers = [];
+        let drawnRectangle = null;
+        let isApiConnected = false;
+        let currentProducts = [];
+        let currentBbox = null;
+        let currentAddress = null;
+        let currentCenter = null;
+        
+        // DOM Elements
+        const apiKeyInput = document.getElementById('api-key-input');
+        const testApiBtn = document.getElementById('test-api-btn');
+        const apiStatusIndicator = document.getElementById('api-status-indicator');
+        const apiStatusText = document.getElementById('api-status-text');
+        const searchBtn = document.getElementById('search-btn');
+        const bboxDisplay = document.getElementById('bbox-display');
+        const searchStatus = document.getElementById('search-status');
+        const addressInput = document.getElementById('address-input');
+        const geocodeBtn = document.getElementById('geocode-btn');
+        const geocodeStatusIndicator = document.getElementById('geocode-status-indicator');
+        const geocodeStatusText = document.getElementById('geocode-status-text');
+        
+        // Initialize
+        function init() {
+            // Load saved API key
+            const savedKey = localStorage.getItem('geodes_api_key');
+            if (savedKey) {
+                apiKey = savedKey;
+                apiKeyInput.value = savedKey;
+            }
+            
+            initMap();
+            setupEventListeners();
+        }
+        
+        function initMap() {
+            map = L.map('map').setView([46.603354, 1.888334], 5);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+            }).addTo(map);
+        }
+        
+        function setupEventListeners() {
+            testApiBtn.addEventListener('click', testApiConnection);
+            searchBtn.addEventListener('click', performSearch);
+            geocodeBtn.addEventListener('click', geocodeAddress);
+            document.getElementById('next-btn').addEventListener('click', nextImage);
+            document.getElementById('prev-btn').addEventListener('click', prevImage);
+            document.getElementById('play-btn').addEventListener('click', playTimelapse);
+            
+            // Update API key when input changes
+            apiKeyInput.addEventListener('change', (e) => {
+                apiKey = e.target.value;
+                localStorage.setItem('geodes_api_key', apiKey);
+                isApiConnected = false;
+                updateApiStatus();
+                searchBtn.disabled = true;
+            });
+            
+            // Allow Enter key for address search
+            addressInput.addEventListener('keypress', (e) => {
+                if (e.key === 'Enter') {
+                    geocodeAddress();
+                }
+            });
+        }
+        
+        // Geocoding function using Nominatim
+        async function geocodeAddress() {
+            const address = addressInput.value.trim();
+            
+            if (!address) {
+                showGeocodeStatus(false, "Veuillez entrer une adresse");
+                return;
+            }
+            
+            geocodeBtn.disabled = true;
+            showGeocodeStatus(null, "Recherche en cours...");
+            
+            try {
+                // Build Nominatim request
+                const params = new URLSearchParams({
+                    q: address,
+                    format: 'json',
+                    limit: 1,
+                    addressdetails: 1
+                });
+                
+                const response = await fetch(`${NOMINATIM_API_URL}?${params}`);
+                
+                if (!response.ok) {
+                    throw new Error(`Erreur Nominatim: ${response.status}`);
+                }
+                
+                const data = await response.json();
+                
+                if (!data || data.length === 0) {
+                    throw new Error("Aucun résultat trouvé pour cette adresse");
+                }
+                
+                const result = data[0];
+                currentAddress = result.display_name;
+                currentCenter = [parseFloat(result.lat), parseFloat(result.lon)];
+                
+                // Calculate 1km x 1km bbox around the point
+                currentBbox = calculateBboxFromCenter(currentCenter, 1000);
+                
+                // Update map
+                updateMapWithBbox();
+                
+                // Update UI
+                bboxDisplay.textContent = `Zone: [${currentBbox.map(c => c.toFixed(4)).join(', ')}]`;
+                showGeocodeStatus(true, `Adresse trouvée: ${currentAddress}`);
+                
+                // Enable search button if API is connected
+                searchBtn.disabled = !isApiConnected;
+                
+            } catch (error) {
+                console.error("Geocoding error:", error);
+                showGeocodeStatus(false, error.message);
+                currentBbox = null;
+                currentCenter = null;
+                searchBtn.disabled = true;
+            } finally {
+                geocodeBtn.disabled = false;
+            }
+        }
+        
+        // Calculate a bounding box of size sizeMeters x sizeMeters around a center point
+        function calculateBboxFromCenter(center, sizeMeters) {
+            // Earth's radius in meters
+            const earthRadius = 6378137;
+            
+            // Convert size from meters to degrees
+            // Approximation: 1 degree of latitude ≈ 111,111 meters
+            const latDelta = sizeMeters / 111111;
+            
+            // For longitude, the distance per degree varies with latitude
+            // 1 degree of longitude ≈ 111,111 * cos(latitude) meters
+            const lonDelta = sizeMeters / (111111 * Math.cos(center[0] * Math.PI / 180));
+            
+            // Calculate bbox: [west, south, east, north]
+            const west = center[1] - lonDelta;
+            const south = center[0] - latDelta;
+            const east = center[1] + lonDelta;
+            const north = center[0] + latDelta;
+            
+            return [west, south, east, north];
+        }
+        
+        // Update map with the calculated bbox
+        function updateMapWithBbox() {
+            if (!currentBbox) return;
+            
+            // Clear existing rectangle
+            if (drawnRectangle) {
+                map.removeLayer(drawnRectangle);
+            }
+            
+            // Clear existing markers
+            markers.forEach(marker => map.removeLayer(marker));
+            markers = [];
+            
+            // Add marker at center
+            const centerMarker = L.marker(currentCenter, {
+                title: currentAddress || "Point central"
+            }).addTo(map);
+            markers.push(centerMarker);
+            
+            // Add rectangle
+            const bounds = L.latLngBounds(
+                [currentBbox[1], currentBbox[0]],
+                [currentBbox[3], currentBbox[2]]
+            );
+            drawnRectangle = L.rectangle(bounds, {
+                color: "#27ae60",
+                weight: 2,
+                fillColor: "#27ae60",
+                fillOpacity: 0.1
+            }).addTo(map);
+            
+            // Center map on the bbox
+            map.fitBounds(bounds);
+        }
+        
+        function showGeocodeStatus(connected, text) {
+            geocodeStatusText.textContent = text || "";
+            if (connected !== null) {
+                geocodeStatusIndicator.className = `status-indicator ${connected ? 'connected' : 'error'}`;
+            }
+        }
+        
+        async function testApiConnection() {
+            apiKey = apiKeyInput.value;
+            localStorage.setItem('geodes_api_key', apiKey);
+            
+            if (!apiKey || apiKey.length < 20) {
+                showApiStatus(false, "Clé invalide");
+                return;
+            }
+            
+            try {
+                const response = await fetch(`${GEODES_API_URL}/collections?limit=1`, {
+                    headers: { "X-API-Key": apiKey }
+                });
+                
+                if (response.ok) {
+                    isApiConnected = true;
+                    showApiStatus(true, "Connecté");
+                    // Enable search button if we have a bbox
+                    searchBtn.disabled = !currentBbox;
+                } else {
+                    isApiConnected = false;
+                    showApiStatus(false, "Échec de connexion");
+                    searchBtn.disabled = true;
+                }
+            } catch (error) {
+                isApiConnected = false;
+                showApiStatus(false, "Erreur réseau");
+                searchBtn.disabled = true;
+            }
+        }
+        
+        function showApiStatus(connected, text) {
+            apiStatusText.textContent = text;
+            apiStatusIndicator.className = `status-indicator ${connected ? 'connected' : 'error'}`;
+        }
+        
+        function updateApiStatus() {
+            showApiStatus(isApiConnected, isApiConnected ? "Connecté" : "Non connecté");
+        }
+        
+        // Search functionality
+        async function performSearch() {
+            if (!isApiConnected || !currentBbox) {
+                searchStatus.textContent = "Veuillez d'abord sélectionner une zone valide et connecter l'API.";
+                searchStatus.className = "search-hint error";
+                return;
+            }
+            
+            const collection = document.getElementById('collection-select').value;
+            const year = document.getElementById('year-select').value;
+            const month = document.getElementById('month-select').value;
+            const cloudCover = document.getElementById('cloud-cover-select').value;
+            
+            if (!collection) {
+                searchStatus.textContent = "Veuillez sélectionner une collection.";
+                searchStatus.className = "search-hint error";
+                return;
+            }
+            
+            if (!year) {
+                searchStatus.textContent = "Veuillez sélectionner une année.";
+                searchStatus.className = "search-hint error";
+                return;
+            }
+            
+            searchBtn.disabled = true;
+            searchStatus.textContent = "Recherche en cours..."
+            searchStatus.className = "search-hint";
+            
+            try {
+                // Build date range - restrict to single month if selected
+                let startDate, endDate;
+                if (month) {
+                    const nextMonth = month === '12' ? '01' : String(Number(month) + 1).padStart(2, '0');
+                    const nextYear = month === '12' ? String(Number(year) + 1) : year;
+                    startDate = `${year}-${month}-01T00:00:00Z`;
+                    endDate = `${nextYear}-${nextMonth}-01T00:00:00Z`;
+                } else {
+                    // Restrict to year only
+                    startDate = `${year}-01-01T00:00:00Z`;
+                    endDate = `${year}-12-31T23:59:59Z`;
+                }
+                
+                // Build query with strict filters
+                const query = {
+                    collections: [collection],
+                    bbox: currentBbox,
+                    datetime: `${startDate}/${endDate}`,
+                    limit: 20  // Reduced limit to minimize requests
+                };
+                
+                // Add cloud cover filter for Sentinel-2
+                if (collection.includes('S2') && cloudCover) {
+                    query.query = {
+                        "eo:cloud_cover": { lte: parseInt(cloudCover) }
+                    };
+                }
+                
+                const response = await fetch(`${GEODES_API_URL}/items`, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "X-API-Key": apiKey
+                    },
+                    body: JSON.stringify(query)
+                });
+                
+                if (!response.ok) {
+                    throw new Error(`API Error: ${response.status} - ${response.statusText}`);
+                }
+                
+                const data = await response.json();
+                currentProducts = data.features || [];
+                
+                if (currentProducts.length === 0) {
+                    searchStatus.textContent = "Aucun produit trouvé. Essayez d'élargir la zone ou de modifier les filtres.";
+                    searchStatus.className = "search-hint error";
+                    return;
+                }
+                
+                searchStatus.textContent = `Trouvé ${currentProducts.length} produits.`;
+                searchStatus.className = "search-hint";
+                
+                // Sort by date
+                currentProducts.sort((a, b) => new Date(a.properties.datetime) - new Date(b.properties.datetime));
+                
+                // Display timelapse
+                displayTimelapse();
+                
+            } catch (error) {
+                console.error("Search error:", error);
+                searchStatus.textContent = `Erreur: ${error.message}`;
+                searchStatus.className = "search-hint error";
+            } finally {
+                searchBtn.disabled = false;
+            }
+        }
+        
+        function displayTimelapse() {
+            if (currentProducts.length === 0) return;
+            
+            currentTimelapse = {
+                name: `${currentAddress || 'Zone sélectionnée'} (${currentProducts.length} images)`,
+                coordinates: currentCenter,
+                zoom: 10,
+                years: currentProducts.map(p => new Date(p.properties.datetime).getFullYear()),
+                images: currentProducts.map(p => {
+                    const quicklook = p.assets?.find(a => a.role === 'thumbnail');
+                    return quicklook?.href || getQuicklookUrl(p);
+                }).filter(url => url),
+                evolution: `${currentProducts.length} images disponibles`
+            };
+            
+            currentIndex = 0;
+            updateTimelapseDisplay();
+            
+            // Center map on bbox
+            const center = [
+                (currentBbox[1] + currentBbox[3]) / 2,
+                (currentBbox[0] + currentBbox[2]) / 2
+            ];
+            map.setView(center, 10);
+            
+            // Add rectangle to map
+            if (drawnRectangle) {
+                map.removeLayer(drawnRectangle);
+            }
+            const bounds = L.latLngBounds(
+                [currentBbox[1], currentBbox[0]],
+                [currentBbox[3], currentBbox[2]]
+            );
+            drawnRectangle = L.rectangle(bounds, {
+                color: "#27ae60",
+                weight: 2,
+                fillColor: "#27ae60",
+                fillOpacity: 0.1
+            }).addTo(map);
+            
+            // Enable controls
+            document.getElementById('prev-btn').disabled = false;
+            document.getElementById('next-btn').disabled = false;
+            document.getElementById('play-btn').disabled = false;
+        }
+        
+        function getQuicklookUrl(product) {
+            // Try to find quicklook in different asset names
+            const assetNames = ['quicklook', 'thumbnail', 'preview', 'overview'];
+            for (const name of assetNames) {
+                if (product.assets?.[name]) {
+                    return product.assets[name].href;
+                }
+            }
+            return null;
+        }
+        
+        function updateTimelapseDisplay() {
+            if (!currentTimelapse) return;
+            
+            document.getElementById('timelapse-title').textContent = currentTimelapse.name;
+            document.getElementById('location-info').textContent = currentAddress ? `Adresse: ${currentAddress}<br>Zone: [${currentBbox.map(c => c.toFixed(4)).join(', ')}]` : `Zone: [${currentBbox.map(c => c.toFixed(4)).join(', ')}]`;
+            
+            const startYear = Math.min(...currentTimelapse.years);
+            const endYear = Math.max(...currentTimelapse.years);
+            document.getElementById('period-info').textContent = `${startYear} - ${endYear}`;
+            document.getElementById('products-info').textContent = `${currentTimelapse.images.length} images`;
+            
+            const slider = document.getElementById('timelapse-slider');
+            slider.innerHTML = '';
+            
+            currentTimelapse.images.forEach((imgSrc, index) => {
+                const img = document.createElement('img');
+                img.src = imgSrc;
+                img.alt = `Image ${index + 1}`;
+                if (index === 0) img.classList.add('active');
+                slider.appendChild(img);
+            });
+            
+            document.getElementById('slider-counter').textContent = `1/${currentTimelapse.images.length}`;
+        }
+        
+        function showImage(index) {
+            if (!currentTimelapse || index < 0 || index >= currentTimelapse.images.length) return;
+            const images = document.querySelectorAll('#timelapse-slider img');
+            images.forEach((img, i) => { img.classList.toggle('active', i === index); });
+            currentIndex = index;
+            document.getElementById('slider-counter').textContent = `${index + 1}/${currentTimelapse.images.length}`;
+        }
+        
+        function nextImage() {
+            if (!currentTimelapse) return;
+            const nextIndex = (currentIndex + 1) % currentTimelapse.images.length;
+            showImage(nextIndex);
+        }
+        
+        function prevImage() {
+            if (!currentTimelapse) return;
+            const prevIndex = (currentIndex - 1 + currentTimelapse.images.length) % currentTimelapse.images.length;
+            showImage(prevIndex);
+        }
+        
+        function playTimelapse() {
+            if (!currentTimelapse || currentTimelapse.images.length === 0) return;
+            
+            if (playInterval) {
+                clearInterval(playInterval);
+                playInterval = null;
+                document.getElementById('play-btn').textContent = '▶ Lecture';
+                return;
+            }
+            playInterval = setInterval(nextImage, 1000);
+            document.getElementById('play-btn').textContent = '⏸ Pause';
+        }
+        
+        // Initialize on load
+        window.onload = init;
+    </script>
+</body>
+</html>
